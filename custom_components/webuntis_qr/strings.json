@@ -9,6 +9,14 @@
           "manual": "Manuell (Server / Schule / User / Key)"
         }
       },
+      "reconfigure": {
+        "title": "WebUntis neu konfigurieren",
+        "description": "Wähle, wie du die Zugangsdaten dieses Kontos ändern möchtest. Schule und Benutzername müssen gleich bleiben.",
+        "menu_options": {
+          "qr": "Neuen QR-Code-Text einfügen",
+          "manual": "Felder einzeln ändern"
+        }
+      },
       "qr": {
         "title": "QR-Code-Inhalt einfügen",
         "description": "Öffne in der Untis-App: Profil → Freigaben → Zugang über Smartphone, scanne den QR-Code mit deinem Telefon (z. B. mit der Kamera) und füge den dekodierten Text hier ein. Beispiel: {example}",
@@ -24,15 +32,21 @@
           "user": "Benutzername",
           "key": "Schlüssel (TOTP-Secret, Base32)",
           "schoolNumber": "Schulnummer (optional)"
+        },
+        "data_description": {
+          "key": "Beim Neu konfigurieren leer lassen, um den gespeicherten Schlüssel zu behalten."
         }
       }
     },
     "error": {
       "invalid_qr": "QR-Inhalt konnte nicht gelesen werden – erwartet wird eine 'untis://setschool?...' URI.",
-      "auth_failed": "Anmeldung bei WebUntis fehlgeschlagen. Bitte Eingaben prüfen."
+      "auth_failed": "Anmeldung bei WebUntis fehlgeschlagen. Bitte Eingaben prüfen.",
+      "wrong_account": "Das ist ein anderes WebUntis-Konto. Beim Neu konfigurieren müssen Schule und Benutzername gleich bleiben, für ein weiteres Konto bitte die Integration erneut hinzufügen.",
+      "already_configured": "Dieses WebUntis-Konto ist bereits als anderer Eintrag eingerichtet."
     },
     "abort": {
-      "already_configured": "Dieses WebUntis-Konto ist bereits eingerichtet."
+      "already_configured": "Dieses WebUntis-Konto ist bereits eingerichtet.",
+      "reconfigure_successful": "Die Einstellungen wurden gespeichert und die Integration neu geladen."
     }
   },
   "options": {

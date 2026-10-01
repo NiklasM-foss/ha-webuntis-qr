@@ -8,6 +8,9 @@ und legen erst dann den ConfigEntry an.
 Alternative Eingabe: einzelne Felder (server/school/user/key) – falls der
 QR-Reader-Workflow gerade nicht funktioniert oder die Schule die Felder
 manuell rausgegeben hat.
+
+Über „Neu konfigurieren" lassen sich dieselben Wege später erneut gehen,
+um Server, Schlüssel oder Schulnummer eines bestehenden Kontos zu ändern.
 """
 
 from __future__ import annotations
@@ -59,9 +62,27 @@ STEP_MANUAL_SCHEMA = vol.Schema(
     }
 )
 
+# Schema für den manuellen Weg beim Neu konfigurieren: der Schlüssel ist
+# optional und wird nie vorbelegt, leer gelassen gilt der gespeicherte Wert.
+STEP_MANUAL_RECONFIGURE_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_SERVER): str,
+        vol.Required(CONF_SCHOOL): str,
+        vol.Required(CONF_USER): str,
+        vol.Optional(CONF_KEY, default=""): str,
+        vol.Optional(CONF_SCHOOL_NUMBER): str,
+    }
+)
+
 
 class WebUntisQRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Erstellt einen neuen ConfigEntry für ein WebUntis-Konto."""
+    """
+    Erstellt einen neuen ConfigEntry für ein WebUntis-Konto.
+
+    Derselbe Flow dient auch für „Neu konfigurieren": die Schritte qr und
+    manual werden wiederverwendet, `self.source` unterscheidet nur, ob am
+    Ende ein Eintrag angelegt oder der bestehende aktualisiert wird.
+    """
 
     VERSION = 1
 
@@ -73,6 +94,11 @@ class WebUntisQRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Hooks HA an, damit der „Konfigurieren"-Button im UI erscheint."""
         return WebUntisOptionsFlow(config_entry)
 
+    @property
+    def _is_reconfigure(self) -> bool:
+        """True, wenn der Flow über „Neu konfigurieren" gestartet wurde."""
+        return self.source == config_entries.SOURCE_RECONFIGURE
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.FlowResult:
@@ -80,6 +106,15 @@ class WebUntisQRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # HA-Menü mit zwei Optionen
         return self.async_show_menu(
             step_id="user",
+            menu_options=["qr", "manual"],
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.FlowResult:
+        """Einstieg für „Neu konfigurieren": dieselben zwei Wege wie beim Setup."""
+        return self.async_show_menu(
+            step_id="reconfigure",
             menu_options=["qr", "manual"],
         )
 
@@ -97,11 +132,10 @@ class WebUntisQRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 _LOGGER.warning("QR-Parsing fehlgeschlagen: %s", err)
                 errors["base"] = "invalid_qr"
             else:
-                # Schritt 2: Login validieren
-                result = await self._validate_and_create(creds)
+                # Schritt 2: Login validieren, dann anlegen bzw. aktualisieren
+                result = await self._async_finish(creds, errors)
                 if result is not None:
                     return result
-                errors["base"] = "auth_failed"
 
         return self.async_show_form(
             step_id="qr",
@@ -119,59 +153,117 @@ class WebUntisQRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            key = user_input.get(CONF_KEY, "").replace(" ", "").upper()
+            if not key and self._is_reconfigure:
+                # Leer gelassen: gespeicherten Schlüssel weiterverwenden
+                key = self._get_reconfigure_entry().data[CONF_KEY]
+
             creds = WebUntisCredentials(
                 server=user_input[CONF_SERVER].replace("https://", "").rstrip("/"),
                 school=user_input[CONF_SCHOOL],
                 user=user_input[CONF_USER],
-                key=user_input[CONF_KEY].replace(" ", "").upper(),
-                school_number=user_input.get(CONF_SCHOOL_NUMBER),
+                key=key,
+                school_number=user_input.get(CONF_SCHOOL_NUMBER) or None,
             )
-            result = await self._validate_and_create(creds)
+            result = await self._async_finish(creds, errors)
             if result is not None:
                 return result
-            errors["base"] = "auth_failed"
+
+        if self._is_reconfigure:
+            # Vorbelegung aus dem bestehenden Eintrag, eingegebene Werte haben
+            # nach einem Fehler Vorrang. Der Schlüssel wird nie vorbelegt.
+            suggested = {
+                **self._get_reconfigure_entry().data,
+                **(user_input or {}),
+                CONF_KEY: "",
+            }
+            schema = self.add_suggested_values_to_schema(
+                STEP_MANUAL_RECONFIGURE_SCHEMA,
+                {k: v for k, v in suggested.items() if v is not None},
+            )
+        else:
+            schema = STEP_MANUAL_SCHEMA
 
         return self.async_show_form(
             step_id="manual",
-            data_schema=STEP_MANUAL_SCHEMA,
+            data_schema=schema,
             errors=errors,
         )
 
-    async def _validate_and_create(
-        self, creds: WebUntisCredentials
-    ) -> config_entries.FlowResult | None:
-        """
-        Testet die Credentials und legt – bei Erfolg – den ConfigEntry an.
-
-        Liefert None bei Authentifizierungsfehler, damit der aufrufende
-        Step seine Fehlermeldung zeigen kann.
-        """
+    async def _async_validate(self, creds: WebUntisCredentials) -> bool:
+        """Testet die Credentials per Login gegen WebUntis."""
         session = async_get_clientsession(self.hass)
         client = WebUntisQRClient(creds, session)
         try:
             await client.async_get_user_data()
         except WebUntisAuthError as err:
             _LOGGER.warning("WebUntis-Login fehlgeschlagen: %s", err)
-            return None
+            return False
         except Exception:  # noqa: BLE001
             # Netz-/Server-Fehler unterscheiden wir hier nicht weiter
             _LOGGER.exception("Unerwarteter Fehler beim WebUntis-Login")
+            return False
+        return True
+
+    async def _async_finish(
+        self, creds: WebUntisCredentials, errors: dict[str, str]
+    ) -> config_entries.FlowResult | None:
+        """
+        Validiert die Credentials und legt den ConfigEntry an bzw. aktualisiert
+        ihn beim Neu konfigurieren.
+
+        Liefert None und trägt den Fehler in `errors` ein, damit der aufrufende
+        Step sein Formular erneut zeigen kann.
+        """
+        if self._is_reconfigure:
+            entry = self._get_reconfigure_entry()
+            # Die unique_id hängt am Schul-Konto. Neu konfigurieren darf
+            # Server, Schlüssel und Schulnummer ändern, aber aus dem Eintrag
+            # nicht still ein anderes Konto machen.
+            if (
+                creds.school.casefold() != entry.data[CONF_SCHOOL].casefold()
+                or creds.user.casefold() != entry.data[CONF_USER].casefold()
+            ):
+                errors["base"] = "wrong_account"
+                return None
+
+        if not await self._async_validate(creds):
+            errors["base"] = "auth_failed"
             return None
 
         # Eindeutige unique_id pro Konto verhindert Doppel-Einträge
         unique_id = f"{creds.server}::{creds.school}::{creds.user}"
+        title = f"WebUntis – {creds.user}@{creds.school}"
+        data = {
+            CONF_SERVER: creds.server,
+            CONF_SCHOOL: creds.school,
+            CONF_USER: creds.user,
+            CONF_KEY: creds.key,
+            CONF_SCHOOL_NUMBER: creds.school_number,
+        }
+
+        if self._is_reconfigure:
+            # Ein geänderter Server ändert auch die unique_id. Ein anderer
+            # Eintrag darf sie dann nicht schon belegen.
+            other = self.hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, unique_id
+            )
+            if other is not None and other.entry_id != entry.entry_id:
+                errors["base"] = "already_configured"
+                return None
+            return self.async_update_reload_and_abort(
+                entry,
+                unique_id=unique_id,
+                title=title,
+                data_updates=data,
+            )
+
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured()
 
         return self.async_create_entry(
-            title=f"WebUntis – {creds.user}@{creds.school}",
-            data={
-                CONF_SERVER: creds.server,
-                CONF_SCHOOL: creds.school,
-                CONF_USER: creds.user,
-                CONF_KEY: creds.key,
-                CONF_SCHOOL_NUMBER: creds.school_number,
-            },
+            title=title,
+            data=data,
             options={
                 # Defaults beim Anlegen direkt setzen, damit der User sie
                 # im UI hochzählen / senken kann.

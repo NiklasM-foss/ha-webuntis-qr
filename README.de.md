@@ -68,6 +68,28 @@ einzeln eintragen. Es sind dieselben Werte, der Key ist das Base32-TOTP-Secret.
 Beide Wege prüfen die Anmeldedaten gegen den Schul-Server, bevor der ConfigEntry
 angelegt wird. Ein Tippfehler fällt also sofort auf und nicht erst später.
 
+### Einstellungen später ändern (Neu konfigurieren)
+
+*Einstellungen, Geräte & Dienste, WebUntis (QR-Login), Drei-Punkte-Menü,
+Neu konfigurieren*
+
+Das ist gedacht für den Fall, dass die Schule auf einen anderen Server umgezogen
+ist, der Zugang in der Untis-App erneuert wurde und es einen neuen QR-Code gibt,
+oder sich die Schulnummer geändert hat. Der Dialog bietet dieselben zwei Wege
+wie die Einrichtung:
+
+- **Neuen QR-Code-Text einfügen**: alle Werte, auch der neue Key, kommen aus
+  dem QR-Text.
+- **Felder einzeln ändern**: Server, Schule, Benutzer und Schulnummer sind mit
+  den aktuellen Werten vorbelegt. Das Key-Feld bleibt leer, leer gelassen gilt
+  der gespeicherte Key weiter, sonst den neuen einfügen.
+
+Die neuen Werte werden zuerst gegen den Schul-Server geprüft, danach wird der
+Eintrag aktualisiert und neu geladen. Entitäten, Entity-IDs und Optionen bleiben
+erhalten. Schule und Benutzername müssen gleich bleiben, weil der Eintrag zu
+genau einem Untis-Konto gehört. Für ein anderes Konto die Integration ein
+zweites Mal hinzufügen.
+
 ### Optionen
 
 *Einstellungen, Geräte & Dienste, WebUntis (QR-Login), Konfigurieren*
@@ -222,7 +244,7 @@ custom_components/webuntis_qr/
 ├── api.py               # JSON-RPC-Client mit TOTP-Auth und QR-Parser
 ├── binary_sensor.py     # Binary-Sensor: Änderungen seit letzter Aktualisierung
 ├── calendar.py          # Kalender-Plattform (Stundenplan)
-├── config_flow.py       # Config-Flow (QR / manuell) und Options-Flow
+├── config_flow.py       # Config-Flow (QR / manuell, Neu konfigurieren) und Options-Flow
 ├── const.py             # Domain, Config-Keys, Defaults, Plattform-Liste
 ├── coordinator.py       # DataUpdateCoordinator, Polling und Caching
 ├── icons.json           # Entity-Icons
@@ -245,6 +267,10 @@ README.de.md                     # diese Datei
 
 ## Änderungen
 
+- **1.6.0** Schritt „Neu konfigurieren": Server, Key und Schulnummer eines
+  bestehenden Eintrags lassen sich über einen neuen QR-Code oder das
+  vorbelegte manuelle Formular ändern, ohne die Integration zu entfernen und
+  neu hinzuzufügen.
 - **1.5.0** Doku neu geschrieben: englische `README.md` plus deutsche
   `README.de.md`, mit vollständiger und korrekter Entitätenliste, klarer Aussage
   dazu, was der ConfigEntry speichert, und einem Abschnitt zur Fehlersuche. Die

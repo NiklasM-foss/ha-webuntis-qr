@@ -65,6 +65,26 @@ These are the same values, the key being the Base32 TOTP secret.
 Both paths validate the credentials against the school server before the config
 entry is created, so a typo is reported right away instead of failing later.
 
+### Changing the settings later (Reconfigure)
+
+*Settings, Devices & services, WebUntis (QR-Login), three dot menu,
+Reconfigure*
+
+Use this when the school moved to another server, the mobile access was renewed
+in the Untis app and a new QR code exists, or the school number changed. The
+dialog offers the same two ways as the setup:
+
+- **Paste new QR code content**: all values, including the new key, are taken
+  from the QR text.
+- **Edit the fields individually**: server, school, user and school number are
+  prefilled with the current values. The key field stays empty, leave it empty
+  to keep the stored key or paste a new one.
+
+The new values are checked against the school server first, after that the entry
+is updated and reloaded. Entities, entity IDs and options stay as they are.
+School and username must stay the same, because the entry belongs to exactly
+one Untis account. For a different account add the integration a second time.
+
 ### Options
 
 *Settings, Devices & services, WebUntis (QR-Login), Configure*
@@ -215,7 +235,7 @@ custom_components/webuntis_qr/
 ├── api.py               # JSON-RPC client with TOTP auth and QR parser
 ├── binary_sensor.py     # binary sensor: changes since last update
 ├── calendar.py          # calendar platform (timetable)
-├── config_flow.py       # config flow (QR / manual) and options flow
+├── config_flow.py       # config flow (QR / manual, reconfigure) and options flow
 ├── const.py             # domain, config keys, defaults, platform list
 ├── coordinator.py       # DataUpdateCoordinator, polling and caching
 ├── icons.json           # entity icons
@@ -238,6 +258,9 @@ README.de.md                     # German version
 
 ## Changelog
 
+- **1.6.0** Reconfigure step: server, key and school number of an existing
+  entry can be changed through a new QR code or the prefilled manual form,
+  without removing and re-adding the integration.
 - **1.5.0** Documentation rewritten: English `README.md` plus German
   `README.de.md`, with a complete and correct entity list, an explicit note on
   what the config entry stores, and a troubleshooting section. Entity names are

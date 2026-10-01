@@ -9,6 +9,14 @@
           "manual": "Manual (server / school / user / key)"
         }
       },
+      "reconfigure": {
+        "title": "Reconfigure WebUntis",
+        "description": "Choose how to update the credentials of this account. School and username must stay the same.",
+        "menu_options": {
+          "qr": "Paste new QR code content",
+          "manual": "Edit the fields individually"
+        }
+      },
       "qr": {
         "title": "Paste QR code content",
         "description": "In the Untis app: Profile → Sharing → Access via mobile device. Scan the QR with a phone (e.g. camera app) and paste the decoded text here.",
@@ -24,15 +32,21 @@
           "user": "Username",
           "key": "Key (Base32 TOTP secret)",
           "schoolNumber": "School number"
+        },
+        "data_description": {
+          "key": "When reconfiguring, leave empty to keep the stored key."
         }
       }
     },
     "error": {
       "invalid_qr": "Invalid QR payload – expected 'untis://setschool?...'.",
-      "auth_failed": "Login failed."
+      "auth_failed": "Login failed.",
+      "wrong_account": "This is a different WebUntis account. School and username must stay the same when reconfiguring, add the integration again for another account.",
+      "already_configured": "This WebUntis account is already set up as another entry."
     },
     "abort": {
-      "already_configured": "This account is already configured."
+      "already_configured": "This account is already configured.",
+      "reconfigure_successful": "The settings were saved and the integration was reloaded."
     }
   },
   "options": {
