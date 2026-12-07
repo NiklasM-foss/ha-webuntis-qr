@@ -267,6 +267,11 @@ README.de.md                     # diese Datei
 
 ## Änderungen
 
+- **1.6.1** Fehlerbehebungen: der Binary-Sensor „Änderungen seit letzter
+  Aktualisierung" war immer nicht verfügbar (der Coordinator hat den Zeitpunkt
+  des letzten erfolgreichen Abrufs nicht geführt), und „Nächste Ferien" blieb
+  unbekannt, weil die Mobile-API Ferien-Daten als ISO-String liefert statt als
+  YYYYMMDD-Zahl. Beide Formate werden jetzt verstanden.
 - **1.6.0** Schritt „Neu konfigurieren": Server, Key und Schulnummer eines
   bestehenden Eintrags lassen sich über einen neuen QR-Code oder das
   vorbelegte manuelle Formular ändern, ohne die Integration zu entfernen und

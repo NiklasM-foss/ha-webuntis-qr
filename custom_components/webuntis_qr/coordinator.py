@@ -13,7 +13,10 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    TimestampDataUpdateCoordinator,
+    UpdateFailed,
+)
 from homeassistant.util import dt as dt_util
 
 from .api import WebUntisAuthError, WebUntisQRClient
@@ -28,7 +31,9 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
-class WebUntisCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+# Timestamp-Variante, weil der Binary-Sensor `last_update_success_time` liest;
+# der normale DataUpdateCoordinator kennt das Attribut nicht (AttributeError).
+class WebUntisCoordinator(TimestampDataUpdateCoordinator[dict[str, Any]]):
     """
     Holt einmal pro Polling-Intervall den Stundenplan für heute + Lookahead
     und stellt das masterData-Mapping (Fächer/Räume/Lehrer-IDs → Namen) bereit.
@@ -170,6 +175,21 @@ def _enrich_periods(
     return enriched
 
 
+def _parse_untis_date(value: Any) -> date:
+    """
+    Parst ein WebUntis-Datum in beiden vorkommenden Formaten.
+
+    Die Mobile-API liefert ISO-Strings ("2026-12-23"), die alte JSON-RPC-API
+    Integer im Format YYYYMMDD. Vorher wurde nur das alte Format verstanden,
+    dadurch fielen alle Ferien raus und "Nächste Ferien" blieb unbekannt.
+    """
+    s = str(value).strip()
+    if "-" in s:
+        # evtl. angehängte Uhrzeit ("2026-12-23T00:00Z") abschneiden
+        return date.fromisoformat(s[:10])
+    return datetime.strptime(s, "%Y%m%d").date()
+
+
 def _parse_holidays(user_data: dict[str, Any]) -> list[dict[str, Any]]:
     """
     Liest die Ferien-/Feiertagsliste aus den masterData.
@@ -177,7 +197,8 @@ def _parse_holidays(user_data: dict[str, Any]) -> list[dict[str, Any]]:
     WebUntis liefert unter `masterData.holidays` sowohl mehrtägige Schulferien
     als auch einzelne bewegliche Ferientage. Format pro Eintrag:
       - name / longName: z.B. "Pfingsten" / "Pfingstferien"
-      - startDate / endDate: YYYYMMDD als Integer; endDate ist INKLUSIVE
+      - startDate / endDate: ISO-Datum "2026-12-23" (Mobile-API) oder
+        YYYYMMDD als Integer (alte API); endDate ist INKLUSIVE
         (letzter freier Tag).
 
     Rückgabe: nach Startdatum sortierte Liste mit `date`-Objekten.
@@ -186,8 +207,8 @@ def _parse_holidays(user_data: dict[str, Any]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for h in master.get("holidays", []) or []:
         try:
-            start = datetime.strptime(str(h["startDate"]), "%Y%m%d").date()
-            end = datetime.strptime(str(h["endDate"]), "%Y%m%d").date()
+            start = _parse_untis_date(h["startDate"])
+            end = _parse_untis_date(h["endDate"])
         except (KeyError, TypeError, ValueError):
             # Eintrag mit fehlendem/kaputtem Datum überspringen statt Crash
             continue

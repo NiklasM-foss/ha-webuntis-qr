@@ -258,6 +258,11 @@ README.de.md                     # German version
 
 ## Changelog
 
+- **1.6.1** Fixes: the "changes since last update" binary sensor was always
+  unavailable (the coordinator did not track the last successful update time),
+  and the next holiday sensor stayed unknown because holiday dates from the
+  mobile API come as ISO strings, not as YYYYMMDD integers. Both formats are
+  accepted now.
 - **1.6.0** Reconfigure step: server, key and school number of an existing
   entry can be changed through a new QR code or the prefilled manual form,
   without removing and re-adding the integration.
