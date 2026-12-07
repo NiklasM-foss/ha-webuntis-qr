@@ -170,6 +170,12 @@ class WebUntisQRClient:
             data = await resp.json(content_type=None)
 
         if "error" in data and data["error"]:
+            # Fehlendes Recht separat melden: das ist kein Login-Problem und
+            # darf nicht dazu führen, dass der Coordinator neu authentifiziert
+            if data["error"].get("code") == NO_RIGHT_CODE:
+                raise WebUntisNoRightError(
+                    f"WebUntis: kein Recht für {method}"
+                )
             # WebUntis liefert Fehler im JSON-RPC-Format
             raise WebUntisAuthError(
                 f"WebUntis-Fehler: {data['error'].get('message', data['error'])}"
@@ -218,8 +224,68 @@ class WebUntisQRClient:
         return result.get("timetable", {}).get("periods", []) or []
 
 
+    async def async_get_exams(
+        self,
+        elem_id: int,
+        elem_type: str,
+        start: date,
+        end: date,
+    ) -> list[dict[str, Any]]:
+        """
+        Holt Klausuren, Klassenarbeiten und Tests über `getExams2017`.
+
+        Verifiziert gegen bk-luebbecke (2026-12): Datum als ISO-String,
+        Antwort `{"exams": [{examType, startDateTime, endDateTime, subjectId,
+        roomIds, teacherIds, name, text, ...}]}`. Die Zeitstempel tragen wie
+        beim Stundenplan ein falsches "Z" (es ist Wandzeit der Schule).
+        """
+        params = {
+            "auth": self._auth_block(),
+            "id": elem_id,
+            "type": elem_type,
+            "startDate": start.isoformat(),
+            "endDate": end.isoformat(),
+        }
+        result = await self._rpc("getExams2017", params)
+        return result.get("exams", []) or []
+
+    async def async_get_homework(
+        self,
+        elem_id: int,
+        elem_type: str,
+        start: date,
+        end: date,
+    ) -> dict[str, Any] | None:
+        """
+        Holt Hausaufgaben über `getHomeWork2017`.
+
+        Viele Schulen geben Hausaufgaben für Schüler nicht frei, dann antwortet
+        der Server mit Fehlercode -8509 ("no right"). In dem Fall kommt None
+        zurück, damit die Integration ohne Hausaufgaben-Sensor weiterläuft.
+        """
+        params = {
+            "auth": self._auth_block(),
+            "id": elem_id,
+            "type": elem_type,
+            "startDate": start.isoformat(),
+            "endDate": end.isoformat(),
+        }
+        try:
+            return await self._rpc("getHomeWork2017", params)
+        except WebUntisNoRightError:
+            return None
+
+
 class WebUntisAuthError(Exception):
     """Wird geworfen, wenn die TOTP-Authentifizierung fehlschlägt."""
+
+
+class WebUntisNoRightError(WebUntisAuthError):
+    """Login ok, aber dem Konto fehlt das Recht für diese Methode (-8509)."""
+
+
+# Fehlercode der Mobile-API für "no right" (Funktion für das Konto gesperrt)
+NO_RIGHT_CODE = -8509
 
 
 def parse_period_datetime(value: int, time_value: int) -> datetime:

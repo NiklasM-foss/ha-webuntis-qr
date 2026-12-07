@@ -99,7 +99,7 @@ have to be scanned again.
 
 ## Entities
 
-One device is created per configured account, holding six entities. Entity names
+One device is created per configured account, holding nine entities (ten if your school releases homework). Entity names
 come from the translation files and therefore follow the language of your Home
 Assistant instance. The names below are the English ones.
 
@@ -110,13 +110,18 @@ Assistant instance. The names below are the English ones.
 | Lessons today | `sensor` | Number of today's lessons, cancelled ones excluded, unit `Stunden` |
 | Next holiday | `sensor` | Days until the next holiday period, unit `Tage`, `0` while a holiday is running |
 | Changes since last update | `binary_sensor` | `on` for exactly the refresh cycle in which the timetable content changed, back to `off` afterwards |
+| Next exam | `sensor` | Next exam or test, as `<subject>: <title>` |
+| Upcoming exams | `sensor` | Number of exams still ahead in the current school year, unit `Klausuren` |
+| Open homework | `sensor` | Only created when the school grants students the homework right: number of homework items not completed and due today or later, unit `Aufgaben` |
 | Timetable | `calendar` | All lessons in the lookahead window |
+| Exams | `calendar` | All exams and tests (class tests, written quizzes) of the current school year |
 
 ### Attributes
 
-**Next lesson**: `start`, `end`, `room`, `teacher`, `subject_long`
+**Next lesson**: `start`, `end`, `room`, `teacher`, `subject_long`, `info`
+(info text of the lesson, for example an excursion note), `is_exam`
 
-**Current lesson**: `room`, `teacher`, `end`, `cancelled`
+**Current lesson**: `room`, `teacher`, `end`, `cancelled`, `info`, `is_exam`
 
 **Lessons today**: `first_start`, `last_end`, `cancelled_count`, `subjects`.
 Cancelled lessons are part of these attributes, only the state excludes them.
@@ -128,8 +133,20 @@ day school holidays and single days off. `end_date` is inclusive.
 **Changes since last update**: `fingerprint` (SHA-256 over the current periods),
 `last_update`
 
+**Next exam**: `title`, `type` (for example `Klassenarbeit (Noten)`), `subject`,
+`subject_long`, `start`, `end`, `room`, `teacher`, `days_until` (`0` = today)
+
+**Upcoming exams**: `exams`, a list of all upcoming exams with the same fields
+
+**Open homework**: `homework`, a list with `subject`, `text`, `remark`, `given`,
+`due`
+
+**Exams**: one calendar event per exam, summary `<subject>: <title>`, exam type,
+long subject name, teacher and room in the description.
+
 **Timetable**: calendar events use the summary `Subject • Room`, prefixed with
-`[entfällt]` when the lesson is cancelled. The room is also set as `location`,
+`[entfällt]` when the lesson is cancelled and `[Klausur]` when an exam is
+written in it. The info text of a lesson comes first in the description. The room is also set as `location`,
 while teacher, long subject name and room go into the description.
 
 ### Entity IDs
@@ -234,13 +251,13 @@ custom_components/webuntis_qr/
 ├── __init__.py          # setup entry point, config entry loader
 ├── api.py               # JSON-RPC client with TOTP auth and QR parser
 ├── binary_sensor.py     # binary sensor: changes since last update
-├── calendar.py          # calendar platform (timetable)
+├── calendar.py          # calendar platform (timetable, exams)
 ├── config_flow.py       # config flow (QR / manual, reconfigure) and options flow
 ├── const.py             # domain, config keys, defaults, platform list
 ├── coordinator.py       # DataUpdateCoordinator, polling and caching
 ├── icons.json           # entity icons
 ├── manifest.json        # integration manifest
-├── sensor.py            # sensors: next lesson, current lesson, lessons today, next holiday
+├── sensor.py            # sensors: lessons, holidays, exams, homework
 ├── strings.json         # UI strings, source for the translations
 ├── brand/               # integration icons, read by Home Assistant 2026.3+
 │   ├── icon.png
@@ -258,6 +275,11 @@ README.de.md                     # German version
 
 ## Changelog
 
+- **1.7.0** Exams and tests: new sensors *Next exam* and *Upcoming exams* plus
+  an *Exams* calendar for the whole school year (`getExams2017`). Homework
+  sensor when the school releases homework. Lessons carry their info text
+  (`info`) and an exam flag (`is_exam`), the timetable calendar marks exam
+  lessons with `[Klausur]`.
 - **1.6.1** Fixes: the "changes since last update" binary sensor was always
   unavailable (the coordinator did not track the last successful update time),
   and the next holiday sensor stayed unknown because holiday dates from the
@@ -304,8 +326,13 @@ README.de.md                     # German version
   return, so if something is missing please open an issue including the log
   output.
 - Read only, the integration never writes anything back to WebUntis.
-- There is no homework entity. The integration covers the timetable, lesson
-  counters, holidays and change detection, nothing else.
+- Homework is only available if the school grants students the right to read
+  it. Many schools do not, the server then answers `no right` (code -8509) and
+  the integration simply skips the homework sensor. The homework format is
+  taken from the Untis app and has not been verified against a school that
+  releases homework yet, please open an issue if it looks wrong.
+- Exams are fetched for the whole current school year (`masterData.schoolyears`)
+  with one extra request per update.
 
 ## License
 

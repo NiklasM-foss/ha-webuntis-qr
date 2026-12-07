@@ -74,6 +74,15 @@
       },
       "next_holiday": {
         "name": "Nächste Ferien"
+      },
+      "next_exam": {
+        "name": "Nächste Klausur"
+      },
+      "upcoming_exams": {
+        "name": "Anstehende Klausuren"
+      },
+      "open_homework": {
+        "name": "Offene Hausaufgaben"
       }
     },
     "binary_sensor": {
@@ -84,6 +93,9 @@
     "calendar": {
       "timetable": {
         "name": "Stundenplan"
+      },
+      "exams": {
+        "name": "Klausuren"
       }
     }
   }

@@ -104,7 +104,7 @@ nicht erneut gescannt werden.
 
 ## Entitäten
 
-Pro eingerichtetem Konto entsteht ein Gerät mit sechs Entitäten. Die Namen kommen
+Pro eingerichtetem Konto entsteht ein Gerät mit neun Entitäten (zehn, wenn die Schule Hausaufgaben freigibt). Die Namen kommen
 aus den Übersetzungsdateien und richten sich damit nach der Sprache der
 Home-Assistant-Instanz. Unten stehen die deutschen Namen.
 
@@ -115,13 +115,18 @@ Home-Assistant-Instanz. Unten stehen die deutschen Namen.
 | Stunden heute | `sensor` | Anzahl der heutigen Stunden ohne Ausfälle, Einheit `Stunden` |
 | Nächste Ferien | `sensor` | Tage bis zu den nächsten Ferien, Einheit `Tage`, `0` während laufender Ferien |
 | Änderungen seit letzter Aktualisierung | `binary_sensor` | `on` für genau den Refresh-Zyklus, in dem sich der Stundenplan geändert hat, danach wieder `off` |
+| Nächste Klausur | `sensor` | Nächste Klausur oder nächster Test, als `<Fach>: <Titel>` |
+| Anstehende Klausuren | `sensor` | Anzahl der noch anstehenden Klausuren im laufenden Schuljahr, Einheit `Klausuren` |
+| Offene Hausaufgaben | `sensor` | Nur vorhanden, wenn die Schule Schülern das Hausaufgaben-Recht gibt: Anzahl nicht erledigter Aufgaben mit Abgabe heute oder später, Einheit `Aufgaben` |
 | Stundenplan | `calendar` | Alle Stunden im Vorausschau-Zeitraum |
+| Klausuren | `calendar` | Alle Klausuren und Tests (Klassenarbeiten, schriftliche Übungen) des laufenden Schuljahres |
 
 ### Attribute
 
-**Nächste Stunde**: `start`, `end`, `room`, `teacher`, `subject_long`
+**Nächste Stunde**: `start`, `end`, `room`, `teacher`, `subject_long`, `info`
+(Infotext der Stunde, z. B. ein Ausflugshinweis), `is_exam`
 
-**Aktuelle Stunde**: `room`, `teacher`, `end`, `cancelled`
+**Aktuelle Stunde**: `room`, `teacher`, `end`, `cancelled`, `info`, `is_exam`
 
 **Stunden heute**: `first_start`, `last_end`, `cancelled_count`, `subjects`.
 Ausgefallene Stunden stecken in diesen Attributen mit drin, nur der Zustand
@@ -135,8 +140,21 @@ freie Tag, also inklusive.
 **Änderungen seit letzter Aktualisierung**: `fingerprint` (SHA-256 über die
 aktuellen Stunden), `last_update`
 
+**Nächste Klausur**: `title`, `type` (z. B. `Klassenarbeit (Noten)`), `subject`,
+`subject_long`, `start`, `end`, `room`, `teacher`, `days_until` (`0` = heute)
+
+**Anstehende Klausuren**: `exams`, Liste aller anstehenden Klausuren mit
+denselben Feldern
+
+**Offene Hausaufgaben**: `homework`, Liste mit `subject`, `text`, `remark`,
+`given`, `due`
+
+**Klausuren**: ein Kalendereintrag pro Klausur, Titel `<Fach>: <Titel>`, Art der
+Prüfung, langer Fachname, Lehrer und Raum in der Beschreibung.
+
 **Stundenplan**: Kalendereinträge haben den Titel `Fach • Raum`, bei Ausfall mit
-`[entfällt]` davor. Der Raum steht zusätzlich in `location`, Lehrer, langer
+`[entfällt]` davor, bei einer Klausur in der Stunde mit `[Klausur]`. Der
+Infotext der Stunde steht als Erstes in der Beschreibung. Der Raum steht zusätzlich in `location`, Lehrer, langer
 Fachname und Raum stehen in der Beschreibung.
 
 ### Entity-IDs
@@ -243,13 +261,13 @@ custom_components/webuntis_qr/
 ├── __init__.py          # Setup-Einstiegspunkt, ConfigEntry-Loader
 ├── api.py               # JSON-RPC-Client mit TOTP-Auth und QR-Parser
 ├── binary_sensor.py     # Binary-Sensor: Änderungen seit letzter Aktualisierung
-├── calendar.py          # Kalender-Plattform (Stundenplan)
+├── calendar.py          # Kalender-Plattform (Stundenplan, Klausuren)
 ├── config_flow.py       # Config-Flow (QR / manuell, Neu konfigurieren) und Options-Flow
 ├── const.py             # Domain, Config-Keys, Defaults, Plattform-Liste
 ├── coordinator.py       # DataUpdateCoordinator, Polling und Caching
 ├── icons.json           # Entity-Icons
 ├── manifest.json        # HA-Manifest
-├── sensor.py            # Sensoren: nächste Stunde, aktuelle Stunde, Stunden heute, nächste Ferien
+├── sensor.py            # Sensoren: Stunden, Ferien, Klausuren, Hausaufgaben
 ├── strings.json         # UI-Strings, Quelle für die Übersetzungen
 ├── brand/               # Integrations-Icons, ab Home Assistant 2026.3 gelesen
 │   ├── icon.png
@@ -267,6 +285,12 @@ README.de.md                     # diese Datei
 
 ## Änderungen
 
+- **1.7.0** Klausuren und Tests: neue Sensoren *Nächste Klausur* und
+  *Anstehende Klausuren* sowie ein Kalender *Klausuren* für das ganze Schuljahr
+  (`getExams2017`). Hausaufgaben-Sensor, wenn die Schule Hausaufgaben freigibt.
+  Stunden tragen ihren Infotext (`info`) und eine Klausur-Markierung
+  (`is_exam`), der Stundenplan-Kalender kennzeichnet Klausurstunden mit
+  `[Klausur]`.
 - **1.6.1** Fehlerbehebungen: der Binary-Sensor „Änderungen seit letzter
   Aktualisierung" war immer nicht verfügbar (der Coordinator hat den Zeitpunkt
   des letzten erfolgreichen Abrufs nicht geführt), und „Nächste Ferien" blieb
@@ -315,8 +339,13 @@ README.de.md                     # diese Datei
   (`/WebUntis/jsonrpc_intern.do`) an. Schul-Server liefern unterschiedliche
   Felder, wenn etwas fehlt also bitte ein Issue mit der Log-Ausgabe aufmachen.
 - Nur lesend, es wird nie etwas nach WebUntis zurückgeschrieben.
-- Es gibt keine Hausaufgaben-Entität. Abgedeckt sind Stundenplan,
-  Stundenzähler, Ferien und Änderungserkennung, mehr nicht.
+- Hausaufgaben gibt es nur, wenn die Schule Schülern das Leserecht gibt. Viele
+  Schulen tun das nicht, der Server antwortet dann mit `no right` (Code -8509)
+  und die Integration lässt den Hausaufgaben-Sensor einfach weg. Das Format
+  stammt aus der Untis-App und ist noch nicht an einer Schule mit
+  freigegebenen Hausaufgaben geprüft, bei Auffälligkeiten bitte ein Issue.
+- Klausuren werden für das ganze laufende Schuljahr (`masterData.schoolyears`)
+  geladen, mit einer zusätzlichen Anfrage pro Aktualisierung.
 
 ## Lizenz
 

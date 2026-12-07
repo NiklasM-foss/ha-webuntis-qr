@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .api import WebUntisAuthError, WebUntisQRClient
+from .api import WebUntisAuthError, WebUntisNoRightError, WebUntisQRClient
 from .const import (
     CONF_LOOKAHEAD_DAYS,
     CONF_SCAN_INTERVAL,
@@ -57,6 +57,12 @@ class WebUntisCoordinator(TimestampDataUpdateCoordinator[dict[str, Any]]):
         # Fingerprint des letzten Stundenplan-Snapshots – für „Änderungen
         # seit letzter Aktualisierung"-Binary-Sensor
         self._last_fingerprint: str | None = None
+        # Letzter erfolgreicher Klausur-/Hausaufgaben-Stand. Scheitert nur
+        # dieser Zusatzabruf, bleiben die alten Daten stehen, statt dass die
+        # ganze Integration ausfällt.
+        self._exams: list[dict[str, Any]] = []
+        # None = Schule gibt Hausaufgaben nicht frei (oder noch nie geladen)
+        self._homework: list[dict[str, Any]] | None = None
 
     @property
     def lookahead_days(self) -> int:
@@ -89,6 +95,8 @@ class WebUntisCoordinator(TimestampDataUpdateCoordinator[dict[str, Any]]):
             )
 
             enriched = _enrich_periods(periods, self._user_data)
+            await self._async_update_exams(elem_id, elem_type, today)
+            await self._async_update_homework(elem_id, elem_type, today)
             # Ferien/bewegliche Ferientage aus den masterData ableiten
             holidays = _parse_holidays(self._user_data)
 
@@ -108,6 +116,8 @@ class WebUntisCoordinator(TimestampDataUpdateCoordinator[dict[str, Any]]):
                 "holidays": holidays,
                 "changed_since_last": changed,
                 "fingerprint": fingerprint,
+                "exams": self._exams,
+                "homework": self._homework,
             }
         except WebUntisAuthError as err:
             # Cached userData wegwerfen, damit nächster Versuch neu authentifiziert
@@ -115,6 +125,42 @@ class WebUntisCoordinator(TimestampDataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"Auth-Fehler: {err}") from err
         except Exception as err:  # noqa: BLE001
             raise UpdateFailed(f"WebUntis-Abruf fehlgeschlagen: {err}") from err
+
+    async def _async_update_exams(
+        self, elem_id: int, elem_type: str, today: date
+    ) -> None:
+        """Klausuren/Tests des laufenden Schuljahres holen (ein Call)."""
+        start, end = _schoolyear_range(self._user_data or {}, today)
+        try:
+            raw = await self.client.async_get_exams(elem_id, elem_type, start, end)
+        except WebUntisNoRightError:
+            self._exams = []
+            return
+        except WebUntisAuthError:
+            # echter Login-Fehler: im Haupt-Handler neu authentifizieren
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Klausuren konnten nicht geladen werden: %s", err)
+            return
+        self._exams = _enrich_exams(raw, self._user_data or {})
+
+    async def _async_update_homework(
+        self, elem_id: int, elem_type: str, today: date
+    ) -> None:
+        """Hausaufgaben holen, falls die Schule sie für das Konto freigibt."""
+        try:
+            raw = await self.client.async_get_homework(
+                elem_id,
+                elem_type,
+                today - timedelta(days=14),
+                today + timedelta(days=self.lookahead_days + 30),
+            )
+        except WebUntisAuthError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Hausaufgaben konnten nicht geladen werden: %s", err)
+            return
+        self._homework = None if raw is None else _enrich_homework(raw)
 
 
 def _enrich_periods(
@@ -150,6 +196,14 @@ def _enrich_periods(
         room_ids = [e["id"] for e in p.get("elements", []) if e.get("type") == "ROOM"]
         teacher_ids = [e["id"] for e in p.get("elements", []) if e.get("type") == "TEACHER"]
 
+        # Infotexte der Stunde (z. B. "Hardwaretag"); doppelte zusammenfassen
+        text = p.get("text") or {}
+        info_parts: list[str] = []
+        for key in ("lesson", "substitution", "info"):
+            val = (text.get(key) or "").strip()
+            if val and val not in info_parts:
+                info_parts.append(val)
+
         enriched.append(
             {
                 "start": start_dt,
@@ -167,12 +221,122 @@ def _enrich_periods(
                     teachers[i]["name"] for i in teacher_ids if i in teachers
                 ),
                 "is_cancelled": is_cancelled,
+                "is_exam": "EXAM" in status or bool(p.get("exam")),
+                "info": " / ".join(info_parts),
                 "status": status,
             }
         )
 
     enriched.sort(key=lambda x: x["start"])
     return enriched
+
+
+def _schoolyear_range(user_data: dict[str, Any], today: date) -> tuple[date, date]:
+    """
+    Zeitraum des laufenden Schuljahres aus masterData.schoolyears.
+
+    In den Sommerferien (kein Schuljahr aktiv) gilt das nächste; gibt es gar
+    keins, ein Fenster von 30 Tagen zurück bis 365 Tage voraus.
+    """
+    years = []
+    for y in user_data.get("masterData", {}).get("schoolyears", []) or []:
+        try:
+            years.append((_parse_untis_date(y["startDate"]), _parse_untis_date(y["endDate"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    for start, end in sorted(years):
+        if end >= today:
+            return start, end
+    return today - timedelta(days=30), today + timedelta(days=365)
+
+
+def _enrich_exams(
+    exams: list[dict[str, Any]], user_data: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """
+    Macht aus den rohen getExams2017-Einträgen lesbare Klausuren.
+
+    Format (verifiziert bk-luebbecke 2026-12): examType ("Klassenarbeit
+    (Noten)"), name (oft Fachkürzel, manchmal Titel), text (Titel oder leer),
+    subjectId, roomIds, teacherIds, start-/endDateTime mit falschem "Z".
+    """
+    master = user_data.get("masterData", {})
+    subjects = {s["id"]: s for s in master.get("subjects", [])}
+    rooms = {r["id"]: r for r in master.get("rooms", [])}
+    teachers = {t["id"]: t for t in master.get("teachers", [])}
+
+    result: list[dict[str, Any]] = []
+    for e in exams:
+        try:
+            start_dt = _parse_iso(e.get("startDateTime"))
+            end_dt = _parse_iso(e.get("endDateTime"))
+        except (TypeError, ValueError):
+            continue
+        subj = subjects.get(e.get("subjectId"), {})
+        subject = subj.get("name", "")
+        name = (e.get("name") or "").strip()
+        text = (e.get("text") or "").strip()
+        # Titel: Text, sonst Name. Steht dort nur das Fachkürzel (häufig bei
+        # Klassenarbeiten ohne Beschreibung), die Art der Prüfung ohne den
+        # Zusatz "(Noten)" nehmen; das Fach setzen Sensor/Kalender davor.
+        exam_type = (e.get("examType") or "").replace("(Noten)", "").strip()
+        title = text or name
+        if not title or title == subject:
+            title = exam_type or "Klausur"
+        result.append(
+            {
+                "id": e.get("id"),
+                "start": start_dt,
+                "end": end_dt,
+                "type": e.get("examType", ""),
+                "title": title,
+                "subject": subject,
+                "subject_long": subj.get("longName", subject),
+                "room": ", ".join(
+                    rooms[i]["name"] for i in e.get("roomIds") or [] if i in rooms
+                ),
+                "teacher": ", ".join(
+                    teachers[i]["name"]
+                    for i in e.get("teacherIds") or []
+                    if i in teachers
+                ),
+            }
+        )
+    result.sort(key=lambda x: x["start"])
+    return result
+
+
+def _enrich_homework(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    Wandelt die getHomeWork2017-Antwort in eine Liste um.
+
+    NICHT gegen echte Daten verifiziert (die Testschule gibt Hausaufgaben
+    nicht frei). Erwartetes Format laut Untis-App: homeWorks[] mit lessonId,
+    startDate, endDate (Abgabe), text, remark, completed und lessons[] mit
+    id + subject. Deshalb tolerant: unbekannte Felder bleiben leer, kaputte
+    Einträge fallen raus.
+    """
+    lessons = {l.get("id"): l for l in raw.get("lessons", []) or []}
+    result: list[dict[str, Any]] = []
+    for hw in raw.get("homeWorks", []) or []:
+        try:
+            due = _parse_untis_date(hw.get("endDate"))
+            given = _parse_untis_date(hw.get("startDate") or hw.get("endDate"))
+        except (TypeError, ValueError):
+            continue
+        result.append(
+            {
+                "id": hw.get("id"),
+                "subject": lessons.get(hw.get("lessonId"), {}).get("subject", ""),
+                "text": (hw.get("text") or "").strip(),
+                "remark": (hw.get("remark") or "").strip(),
+                "given": given,
+                "due": due,
+                "completed": bool(hw.get("completed")),
+            }
+        )
+    result.sort(key=lambda x: x["due"])
+    return result
 
 
 def _parse_untis_date(value: Any) -> date:
@@ -242,6 +406,7 @@ def _periods_fingerprint(periods: list[dict[str, Any]]) -> str:
             "r": p.get("room", ""),
             "t": p.get("teacher", ""),
             "c": bool(p.get("is_cancelled")),
+            "i": p.get("info", ""),
         }
         for p in periods
     ]

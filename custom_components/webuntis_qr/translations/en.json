@@ -74,6 +74,15 @@
       },
       "next_holiday": {
         "name": "Next holiday"
+      },
+      "next_exam": {
+        "name": "Next exam"
+      },
+      "upcoming_exams": {
+        "name": "Upcoming exams"
+      },
+      "open_homework": {
+        "name": "Open homework"
       }
     },
     "binary_sensor": {
@@ -84,6 +93,9 @@
     "calendar": {
       "timetable": {
         "name": "Timetable"
+      },
+      "exams": {
+        "name": "Exams"
       }
     }
   }
